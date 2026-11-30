@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Бабушкин чатик</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kurale&family=Marck+Script&display=swap" rel="stylesheet">
+<style>
+/*
+  Twitch-чат для OBS под бабушкин домик: старый льняной рушник с вышивкой крестиком и бахромой.
+  OBS → Источник «Браузер» → URL, ширина ~460, высота ~900. Фон прозрачный.
+  Параметры URL:
+    ?channel=ник    — канал (иначе берётся из channel.txt)
+    &max=8          — сколько сообщений держать
+    &fade=0         — через сколько секунд сообщение тает (0 = не исчезает)
+    &hide=nightbot,streamelements — скрыть ботов
+    &demo=1         — тестовые сообщения для настройки
+*/
+:root{
+  --linen:#eadcbf; --linen-dark:#d8c39c;
+  --ink:#3a2313; --red:#9e2a22; --thread-dark:#2c1a12;
+}
+html,body{margin:0;background:transparent!important;overflow:hidden;height:100%}
+body{font-family:"Kurale",Georgia,serif;}
+#chat{
+  position:absolute;left:0;right:0;bottom:0;
+  padding:14px 16px 22px;
+  display:flex;flex-direction:column;justify-content:flex-end;gap:26px;
+  max-height:100%;box-sizing:border-box;
+}
+.msg{
+  position:relative;
+  /* старый лён: ткань + пожелтение по краям */
+  background:
+    var(--weave),
+    radial-gradient(130% 120% at 50% 40%, transparent 55%, rgba(120,78,30,.28) 100%),
+    linear-gradient(180deg,var(--linen),var(--linen-dark));
+  color:var(--ink);
+  box-shadow:0 6px 14px rgba(20,8,2,.55), 0 0 30px rgba(255,150,60,.12);
+  animation:in .9s ease-out both;
+  transform-origin:top center;
+}
+/* вышитая полоса-орнамент сверху */
+.band{
+  height:18px;margin:0 0 0;
+  background:var(--ornament) center/32px 18px repeat-x;
+  border-top:2px solid var(--red);border-bottom:2px solid var(--red);
+  box-shadow:0 3px 0 -1px rgba(158,42,34,.0), inset 0 1px 0 rgba(255,255,255,.25);
+  margin:7px 0 0;opacity:.92;
+}
+/* бахрома снизу */
+.msg::after{
+  content:"";position:absolute;left:6px;right:6px;top:100%;height:12px;
+  background:repeating-linear-gradient(90deg, #e2d2b0 0 2px, transparent 2px 5px);
+  -webkit-mask:linear-gradient(180deg,#000 40%,transparent);
+          mask:linear-gradient(180deg,#000 40%,transparent);
+}
+/* тонкая красная строчка внизу */
+.msg::before{
+  content:"";position:absolute;left:0;right:0;bottom:6px;height:0;
+  border-bottom:2px dotted rgba(158,42,34,.75);
+}
+.body{padding:6px 16px 16px}
+.head{display:flex;align-items:center;gap:6px}
+.name{
+  font-family:"Marck Script",cursive;font-size:27px;line-height:1.2;
+  color:var(--nc,var(--red));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px;padding:0 4px 2px 0;
+}
+.star{width:17px;height:17px;flex:none}
+.text{
+  font-size:20px;line-height:1.35;
+  word-wrap:break-word;overflow-wrap:anywhere;
+}
+.text.me{font-style:italic;color:#6b2a1e}
+.emote{height:30px;vertical-align:-8px;margin:0 1px;filter:sepia(.25)}
+.msg.out{animation:out .8s ease forwards}
+@keyframes in{
+  from{opacity:0;transform:scaleY(.85) translateY(10px);filter:blur(3px) sepia(.6)}
+  to{opacity:1;transform:none;filter:none}
+}
+@keyframes out{to{opacity:0;filter:blur(3px) sepia(.6);transform:translateY(-6px)}}
+#status{position:absolute;top:6px;left:10px;font:15px Kurale,serif;color:#f1dfbd;
+  text-shadow:0 1px 2px #000;opacity:.8;transition:opacity 1s}
+</style>
+</head>
+<body>
+<div id="status"></div>
+<div id="chat"></div>
+
+<script>
+// ---------- вышивка крестиком: рисуем узор из «стежков» ----------
+(function(){
+  const rows = [ // r — красная нить, k — чёрная, . — лён
+    ".......r........",
+    "......r.r.......",
+    ".....r.k.r......",
+    "k...r.kkk.r...k.",
+    "kk.r.kk.kk.r.kk.",
+    "k...r.kkk.r...k.",
+    ".....r.k.r......",
+    "......r.r.......",
+    ".......r........",
+  ];
+  const col = {r:"#9e2a22", k:"#2c1a12"};
+  let s = "";
+  rows.forEach((row, y) => [...row].forEach((c, x) => {
+    if (col[c]) s += `<path d="M${x*2+.2} ${y*2+.2}l1.6 1.6M${x*2+1.8} ${y*2+.2}l-1.6 1.6" stroke="${col[c]}" stroke-width=".75"/>`;
+  }));
+  const orn = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18" viewBox="0 0 32 18">${s}</svg>`;
+  // плетение льна (шум)
+  const weave = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9 .35" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 .35  0 0 0 0 .24  0 0 0 0 .12  0 0 0 .22 0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>`;
+  const root = document.documentElement.style;
+  root.setProperty("--ornament", `url("data:image/svg+xml,${encodeURIComponent(orn)}")`);
+  root.setProperty("--weave", `url("data:image/svg+xml,${encodeURIComponent(weave)}")`);
+})();
+
+const P = new URLSearchParams(location.search);
+const MAX = +P.get("max") || 8;
+const FADE = +P.get("fade") || 0;
+const HIDE = new Set((P.get("hide") || "nightbot,streamelements,moobot,fossabot,wizebot")
+  .toLowerCase().split(",").map(s => s.trim()).filter(Boolean));
+const chatEl = document.getElementById("chat");
+const statusEl = document.getElementById("status");
+// цвета ниток для имён
+const NAME_COLORS = ["#9e2a22","#7a1f3d","#2f4f2a","#25406b","#6b3b16","#8a5a12","#5b2a5e"];
+// восьмиконечная звёздочка-оберег вместо значков: хозяйка, модер, vip, саб
+const BADGES = {broadcaster:"#b8862b", moderator:"#9e2a22", vip:"#25406b", subscriber:"#2f4f2a", founder:"#2f4f2a"};
+const starSvg = c => `<svg class="star" viewBox="0 0 20 20"><g fill="${c}"><rect x="5" y="5" width="10" height="10"/><rect x="5" y="5" width="10" height="10" transform="rotate(45 10 10)"/></g><circle cx="10" cy="10" r="2.4" fill="#eadcbf"/></svg>`;
+
+function status(t){ statusEl.textContent = t; statusEl.style.opacity = .8;
+  clearTimeout(status.t); status.t = setTimeout(() => statusEl.style.opacity = 0, 4000); }
+function hash(s){ let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
+function esc(s){ return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+function renderText(text, emotesTag){
+  const chars = Array.from(text);
+  const marks = [];
+  if (emotesTag) for (const part of emotesTag.split("/")) {
+    const [id, ranges] = part.split(":");
+    if (!ranges) continue;
+    for (const r of ranges.split(",")) { const [a, b] = r.split("-").map(Number); marks.push({a, b, id}); }
+  }
+  marks.sort((x, y) => x.a - y.a);
+  let out = "", i = 0;
+  for (const m of marks) {
+    out += esc(chars.slice(i, m.a).join(""));
+    const alt = esc(chars.slice(m.a, m.b + 1).join(""));
+    out += `<img class="emote" alt="${alt}" src="https://static-cdn.jtvnw.net/emoticons/v2/${m.id}/default/dark/2.0">`;
+    i = m.b + 1;
+  }
+  return out + esc(chars.slice(i).join(""));
+}
+
+function addMessage({id, user, login, text, emotes, badges, action}){
+  if (HIDE.has((login || user).toLowerCase())) return;
+  const el = document.createElement("div");
+  el.className = "msg";
+  if (id) el.dataset.id = id;
+  el.dataset.user = (login || user).toLowerCase();
+  const h = hash(login || user);
+  const kinds = (badges || "").split(",").map(b => b.split("/")[0]);
+  const top = ["broadcaster","moderator","vip","subscriber","founder"].find(k => kinds.includes(k));
+  el.innerHTML = `<div class="band"></div><div class="body">
+    <div class="head">${top ? starSvg(BADGES[top]) : ""}<span class="name" style="--nc:${NAME_COLORS[h % NAME_COLORS.length]}">${esc(user)}</span></div>
+    <div class="text${action ? " me" : ""}">${renderText(text, emotes)}</div></div>`;
+  chatEl.appendChild(el);
+  while (chatEl.children.length > MAX) chatEl.firstElementChild.remove();
+  while (chatEl.scrollHeight > innerHeight && chatEl.children.length > 1) chatEl.firstElementChild.remove();
+  if (FADE) setTimeout(() => removeEl(el), FADE * 1000);
+}
+function removeEl(el){ if (!el.isConnected) return; el.classList.add("out"); setTimeout(() => el.remove(), 800); }
+
+// ---------- Twitch IRC (анонимно, без токенов) ----------
+let ws = null, channel = "", reconnectTimer = null;
+function parseTags(raw){ const t = {}; for (const kv of raw.split(";")) { const i = kv.indexOf("="); t[kv.slice(0, i)] = kv.slice(i + 1).replace(/\\s/g, " "); } return t; }
+function connect(){
+  if (!channel) return;
+  if (ws) { ws.onclose = null; ws.close(); }
+  ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+  ws.onopen = () => {
+    ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands");
+    ws.send("PASS SCHMOOPIIE");
+    ws.send("NICK justinfan" + (10000 + Math.random() * 80000 | 0));
+    ws.send("JOIN #" + channel);
+    status("подключено к #" + channel);
+  };
+  ws.onmessage = e => {
+    for (const line of e.data.split("\r\n")) {
+      if (!line) continue;
+      if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); continue; }
+      const m = line.match(/^@(\S+) :(\S+?)(?:!\S+)? (PRIVMSG|CLEARCHAT|CLEARMSG) #\S+(?: :(.*))?$/);
+      if (!m) continue;
+      const [, rawTags, prefix, cmd, rest = ""] = m;
+      const tags = parseTags(rawTags);
+      if (cmd === "PRIVMSG") {
+        let text = rest, action = false;
+        const am = text.match(/^\u0001ACTION (.*)\u0001$/);
+        if (am) { text = am[1]; action = true; }
+        addMessage({ id: tags.id, user: tags["display-name"] || prefix, login: prefix,
+          text, emotes: tags.emotes, badges: tags.badges, action });
+      } else if (cmd === "CLEARMSG") {
+        chatEl.querySelectorAll(`[data-id="${CSS.escape(tags["target-msg-id"] || "")}"]`).forEach(removeEl);
+      } else if (cmd === "CLEARCHAT") {
+        if (rest) chatEl.querySelectorAll(`[data-user="${CSS.escape(rest.toLowerCase())}"]`).forEach(removeEl);
+        else [...chatEl.children].forEach(removeEl);
+      }
+    }
+  };
+  ws.onclose = () => { status("переподключение…"); clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, 3000); };
+}
+async function loadChannel(){
+  try {
+    const r = await fetch("channel.txt?nocache=" + Date.now(), { cache: "no-store" });
+    const c = (await r.text()).trim().toLowerCase();
+    if (c && c !== channel) { channel = c; connect(); }
+  } catch (e) {}
+}
+
+if (P.get("demo")) {
+  const demo = [
+    ["Бабуля_Нюра", "Внучки, чай готов! Садитесь к печке", "broadcaster/1"],
+    ["snowflake_kid", "как же уютно тут, прям пахнет пирожками", "subscriber/6"],
+    ["Дед_Мороз", "за окном метель, а у вас тепло", "moderator/1"],
+    ["kotik_na_pechke", "мурр, я тут на печке полежу", "vip/1"],
+    ["varenye_lover", "а варенье малиновое есть??", ""],
+    ["night_owl", "лучший стрим для вечера после работы", "subscriber/12"],
+  ];
+  let k = 0;
+  const tick = () => { const [u, t, b] = demo[k++ % demo.length]; addMessage({ user: u, text: t, badges: b }); };
+  tick(); setInterval(tick, 2200);
+} else if (P.get("channel")) { channel = P.get("channel").toLowerCase(); connect(); }
+else { loadChannel(); setInterval(loadChannel, 30000); }
+</script>
+</body>
+</html>
